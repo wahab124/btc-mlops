@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 10
+
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    user: "${AIRFLOW_UID:-1000}:0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      DATA_DIR: /opt/airflow/data
+      MODEL_DIR: /opt/airflow/models
+      API_URL: http://api:5000
+    volumes:
+      - ./dags:/opt/airflow/dags:z
+      - ./src:/opt/airflow/project/src:z
+      - ./data:/opt/airflow/data:z
+      - ./models:/opt/airflow/models:z
+    ports:
+      - "8080:8080"
+    command: >
+      bash -c "airflow db migrate &&
+      (airflow users create --username admin --password admin
+      --firstname Admin --lastname User --role Admin
+      --email admin@example.com || true) &&
+      (airflow scheduler &) && exec airflow webserver"
+
+  api:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    command: ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "2", "app:app"]
+    volumes:
+      - ./models:/app/models:z
+    ports:
+      - "5000:5000"
+
+volumes:
+  pgdata:
