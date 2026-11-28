@@ -1,0 +1,12 @@
+pandas
+numpy
+scikit-learn
+xgboost
+yfinance
+joblib
+flask
+gunicorn
+pytest
+flake8
+black
+requests
