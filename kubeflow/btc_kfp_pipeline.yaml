@@ -1,0 +1,155 @@
+# PIPELINE DEFINITION
+# Name: btc-forecast-pipeline
+# Description: Daily BTC-USD ingestion, feature generation and 7-day forecast training
+components:
+  comp-generate-features:
+    executorLabel: exec-generate-features
+    inputDefinitions:
+      artifacts:
+        raw_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        features:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-ingest-data:
+    executorLabel: exec-ingest-data
+    outputDefinitions:
+      artifacts:
+        raw_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-train-model:
+    executorLabel: exec-train-model
+    inputDefinitions:
+      artifacts:
+        features:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        raw_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-generate-features:
+      container:
+        args:
+        - '
+
+          import os
+
+          import sys
+
+
+          import pandas as pd
+
+
+          raw_dir, out_dir = sys.argv[1], sys.argv[2]
+
+          df = pd.read_csv(os.path.join(raw_dir, "btc_raw.csv"), parse_dates=["Date"])
+
+          df = df.drop_duplicates("Date").sort_values("Date").dropna()
+
+          df["ma7"] = df["Close"].rolling(7).mean()
+
+          df["ma30"] = df["Close"].rolling(30).mean()
+
+          df["volatility7"] = df["Close"].pct_change().rolling(7).std()
+
+          df["target_next_close"] = df["Close"].shift(-1)
+
+          os.makedirs(out_dir, exist_ok=True)
+
+          df.to_csv(os.path.join(out_dir, "btc_features.csv"), index=False)
+
+          print(f"Wrote {len(df)} rows")
+
+          '
+        - '{{$.inputs.artifacts[''raw_data''].path}}'
+        - '{{$.outputs.artifacts[''features''].path}}'
+        command:
+        - python
+        - -c
+        image: wahab124/btc-forecast:latest
+    exec-ingest-data:
+      container:
+        args:
+        - DATA_DIR="$0" python /app/src/etl_fetch.py
+        - '{{$.outputs.artifacts[''raw_data''].path}}'
+        command:
+        - sh
+        - -c
+        image: wahab124/btc-forecast:latest
+    exec-train-model:
+      container:
+        args:
+        - DATA_DIR="$0" MODEL_DIR="$1" python /app/src/train_forecast.py
+        - '{{$.inputs.artifacts[''raw_data''].path}}'
+        - '{{$.outputs.artifacts[''model''].path}}'
+        command:
+        - sh
+        - -c
+        image: wahab124/btc-forecast:latest
+pipelineInfo:
+  description: Daily BTC-USD ingestion, feature generation and 7-day forecast training
+  name: btc-forecast-pipeline
+root:
+  dag:
+    tasks:
+      generate-features:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-generate-features
+        dependentTasks:
+        - ingest-data
+        inputs:
+          artifacts:
+            raw_data:
+              taskOutputArtifact:
+                outputArtifactKey: raw_data
+                producerTask: ingest-data
+        taskInfo:
+          name: generate-features
+      ingest-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-ingest-data
+        taskInfo:
+          name: ingest-data
+      train-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-model
+        dependentTasks:
+        - generate-features
+        - ingest-data
+        inputs:
+          artifacts:
+            features:
+              taskOutputArtifact:
+                outputArtifactKey: features
+                producerTask: generate-features
+            raw_data:
+              taskOutputArtifact:
+                outputArtifactKey: raw_data
+                producerTask: ingest-data
+        taskInfo:
+          name: train-model
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.2
